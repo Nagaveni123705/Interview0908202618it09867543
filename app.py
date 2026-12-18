@@ -46,8 +46,8 @@ c[3].metric("Weakest area", rep["weakest_area"])
 c[4].metric("Follow-ups due", rep["followups_due"])
 
 left, right = st.columns([3, 2])
-t_jd, t_tailor, t_audit, t_chat, t_story, t_app, t_pack, t_read = left.tabs(
-    ["📄 JD & Resume", "✍️ Tailor Resume", "✅ Audit & Verify", "💬 Coach / Mock", "📚 Story Bank", "📋 Applications", "🧠 Technical Pack", "📈 Readiness"])
+t_jd, t_tailor, t_audit, t_succ, t_chat, t_story, t_app, t_pack, t_read = left.tabs(
+    ["📄 JD & Resume", "✍️ Tailor Resume", "✅ Audit & Verify", "🏆 Interview Success", "💬 Coach / Mock", "📚 Story Bank", "📋 Applications", "🧠 Technical Pack", "📈 Readiness"])
 
 with t_jd:
     jd_file = st.file_uploader("Upload JD (txt, pdf, docx)", type=["txt", "pdf", "docx"], key="jdf")
@@ -150,6 +150,7 @@ with t_audit:
                 confirmed.append(c.id)
         ack = st.checkbox("I have reviewed every warning below", key="warn_ack")
         arep = audit_mod.audit_resume(st.session_state.audit_text, agent.jd, stories_now, orig_arg, confirmed, ack)
+        st.session_state.last_ready = bool(arep.ready)
         if arep.ready:
             st.success("READY TO SEND: no blocking issues, all claims confirmed, warnings reviewed.")
         else:
@@ -174,6 +175,103 @@ with t_audit:
             d2.download_button("Download VERIFIED .txt", fin.encode("utf-8"), "verified_resume.txt")
         else:
             st.button("Download locked until READY", disabled=True)
+
+with t_succ:
+    from datetime import date, timedelta
+    from src import prep as prep_mod
+    jd_text, resume_text = st.session_state.get("ctx", ("", ""))
+    apps_df = storage.load_applications()
+    c1, c2, c3 = st.columns(3)
+    idate = c1.date_input("Interview date", date.today() + timedelta(days=7))
+    rtype = c2.selectbox("Round type", list(prep_mod.ROUND_TIPS))
+    who = c3.text_input("Interviewer name (optional)")
+    app_pick = None
+    if len(apps_df):
+        labels = {f"{r['company']} | {r['title']} ({r['id']})": r["id"] for _, r in apps_df.iterrows()}
+        choice = st.selectbox("Linked application (optional)", ["(none)"] + list(labels), key="succ_app")
+        app_pick = labels.get(choice)
+    if st.button("Build my prep plan", key="build_plan"):
+        res_p = agent.process("make my prep plan", jd_text, resume_text)
+        st.session_state.last_trace = res_p.trace
+        if res_p.success:
+            st.session_state.plan = prep_mod.build_prep_plan(agent.jd, agent.resume_text, storage.load_stories(), idate, rtype)
+        else:
+            st.error(res_p.error)
+    pp_plan = st.session_state.get("plan")
+    checked = []
+    if pp_plan:
+        dl_txt = "Interview date passed." if (pp_plan.days_left or 0) < 0 else f"{pp_plan.days_left} day(s) to go."
+        st.subheader(f"Your plan: {dl_txt}")
+        for blk in pp_plan.schedule:
+            st.markdown(f"**{blk['when']}**: " + "; ".join(blk["tasks"]))
+        st.markdown("**Study these technical topics first:** " + ", ".join(pp_plan.priority_topics))
+        st.markdown("**Round tips (" + pp_plan.round_type + ")**\n" + "\n".join(f"- {t}" for t in pp_plan.round_tips))
+        st.markdown("**Story coverage**")
+        st.table(pd.DataFrame(pp_plan.story_coverage))
+        if pp_plan.gap_scripts:
+            st.markdown("**Honest answers for skills not on your resume** (edit so every word is true)")
+            for g in pp_plan.gap_scripts:
+                st.text_area(g["skill"], g["script"], key=f"gap{g['skill']}", height=90)
+        st.markdown("**Questions to ask the interviewer**")
+        for q in pp_plan.questions_to_ask:
+            st.markdown(f"- {q}")
+        st.markdown("**Checklists (tick to include in the go/no-go check)**")
+        for key, label in (("pitch", "I can say my 60-second pitch without notes"), ("research", "I researched the company, team and role"),
+                           ("ask", "I have 2 or more questions to ask the interviewer"), ("logistics", "Logistics checked: " + "; ".join(pp_plan.logistics[:3]) + " ...")):
+            if st.checkbox(label, key=f"chk{key}"):
+                checked.append(key)
+        with st.expander("Day-of plan"):
+            for k, v in pp_plan.day_of.items():
+                st.markdown(f"**{k}**\n" + "\n".join(f"- {x}" for x in v))
+        with st.expander("Full logistics list"):
+            st.markdown("\n".join(f"- {x}" for x in pp_plan.logistics))
+    st.divider()
+    st.subheader("🎙️ Delivery coach")
+    ans = st.text_area("Paste or type an answer you plan to say", key="deliv_ans", height=140)
+    secs = st.number_input("How long did it take to say it aloud (seconds, 0 = unknown)", 0, 600, 0)
+    if st.button("Analyze delivery") and ans.strip():
+        d = prep_mod.delivery_report(ans, secs or None)
+        k = st.columns(4)
+        k[0].metric("Words", d["words"]); k[1].metric("Est. seconds", d["est_seconds"])
+        k[2].metric("Words/min", d["wpm"] or "n/a"); k[3].metric("Filler words", d["filler_total"])
+        st.markdown("\n".join(f"- {t}" for t in d["tips"]))
+    st.divider()
+    st.subheader("🔁 Weak-topic drills")
+    if agent.jd and st.button("Give me drills for my weakest area"):
+        drills = prep_mod.weak_topic_drills(agent.jd, storage.load_stories())
+        if not drills:
+            st.info("Do some mock answers or log a debrief first so I can find your weak spots.")
+        for q in drills:
+            st.markdown(f"**{q.id}** [{q.question_type}] {q.question}")
+            if q.key_points:
+                st.markdown("\n".join(f"  - {k}" for k in q.key_points))
+    st.divider()
+    st.subheader("📝 After the interview: debrief and thank-you")
+    with st.form("debrief"):
+        qa = st.text_area("Questions they asked")
+        well = st.text_area("What went well")
+        imp = st.text_area("What to improve")
+        topics = st.text_input("Topics you struggled with (comma separated)")
+        new_stage = st.selectbox("Update application stage", ["(no change)"] + STAGES)
+        if st.form_submit_button("Save debrief"):
+            jd_o = agent.jd
+            storage.add_debrief(app_pick or "", jd_o.company if jd_o else "", jd_o.title if jd_o else "", rtype, qa, well, imp, topics)
+            if app_pick and new_stage != "(no change)":
+                storage.update_stage(app_pick, new_stage)
+            st.success("Debrief saved. Your weak-topic drills will use it.")
+    thanks_topics = st.text_input("Topics you discussed (for the thank-you email, comma separated)")
+    if agent.jd and st.button("Draft thank-you email"):
+        st.text_area("Thank-you email (edit before sending)", prep_mod.draft_thank_you(
+            agent.jd, agent.resume_text, storage.load_stories(), who, thanks_topics.split(",")), height=260)
+    st.divider()
+    st.subheader("🚦 Go / No-Go check")
+    rd = prep_mod.interview_readiness(storage.load_stories(), resume_verified=st.session_state.get("last_ready", False), checked=checked)
+    for i in rd["items"]:
+        st.markdown(("✅ " if i["passed"] else "⬜ ") + i["label"])
+    if rd["ready"]:
+        st.success("GO: every readiness item is met. Good luck!")
+    else:
+        st.warning("NOT YET: finish the unticked items above.")
 
 with t_chat:
     st.caption("Try: 'give me 10 questions', 'start a mock interview', 'tell me about yourself', 'how am I doing', 'I applied to Acme for Risk Analyst'.")

@@ -15,6 +15,9 @@ confirm every number, certification, tool, framework and role in a claims regist
 no blocking issues, every claim is confirmed and warnings are reviewed. Spelling and grammar checks are rule-based, so still read the
 final text aloud once.
 
+Interview Success tab: prep plan from your interview date, round-specific tips, story coverage, honest scripts for skills you lack,
+questions to ask, checklists, delivery coach (pace and filler words), weak-topic drills, debrief log, thank-you email and a go/no-go check.
+
 Test:  `python -m pytest -q`
 
 Works fully offline in Demo mode. Add a Gemini key in the sidebar (or `.env`) only to let the AI reword replies.

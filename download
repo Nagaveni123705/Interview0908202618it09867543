@@ -1,0 +1,8 @@
+.env
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+# Private data: resume, stories, tracker, mock history
+data/*
+!data/.gitkeep
